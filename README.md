@@ -58,9 +58,18 @@ Four-topic logs are dropped in `backend/pairs.js`.
 
 **Token/spender pairs are deduplicated before any contract call.** Approving the same
 spender on the same token five times produces five logs but needs one `allowance()` read.
-Pairs go into a `Set`, and `ethers.Contract` instances are cached in a `Map` keyed by
-token address, so each token's contract object is created once however many spenders it
-has.
+Pairs go into a `Set`, and each token's `decimals()` and `symbol()` are read once per
+token, not once per pair.
+
+**Token reads are batched through Multicall3.** Every `allowance()`, `decimals()` and
+`symbol()` read is packed into Multicall3's `aggregate3` (at
+`0xcA11bde05977b3631167028862bE2a173976CA11`, the same address on Sepolia and mainnet), up
+to 100 reads per `eth_call`. A wallet with 157 approvals now costs 2 `eth_call`s instead of
+471 simultaneous ones, which a free-tier RPC throttled until the scan failed. Each read is
+sent with `allowFailure`, so a token whose `allowance()` reverts is skipped and counted
+instead of failing the whole scan. If Multicall3 can't be reached, reads fall back to single
+calls, five at a time. A scan reads at most 300 token/spender pairs and must answer within
+25 seconds; past either limit the response says so.
 
 **"Unlimited" is checked against two values.** The usual one is `MaxUint256`
 (2²⁵⁶ − 1). Some tokens, such as UNI and COMP, store allowances as `uint96`; approving
@@ -68,11 +77,10 @@ them for `MaxUint256` stores 2⁹⁶ − 1 instead. So `(1n << 96n) - 1n` also c
 unlimited.
 
 **Missing token metadata doesn't kill the scan.** `symbol()` and `decimals()` are optional
-in ERC-20, and some deployed tokens omit them or return malformed data. Both calls are
-wrapped so that a `CALL_EXCEPTION` or `BAD_DATA` error returns `null` for that field and
+in ERC-20, and some deployed tokens omit them or return malformed data. A failed or malformed read returns `null` for that field (a `bytes32` symbol, as on older tokens such as MKR, is decoded too) and
 the scan continues: the row shows the token's address without a symbol, or the raw amount
 marked "decimals unknown". Any other error, such as a rate limit, is rethrown.
-`allowance()` itself is not wrapped (see Known limits).
+A failed `allowance()` read skips that pair (see the Multicall3 section below).
 
 **The RPC key never reaches the browser.** The React app talks only to the Express
 backend, and only the backend holds the Alchemy URL. Even so, the key leaked once during
@@ -198,8 +206,9 @@ These are real constraints, not bugs:
   anyone could use on mainnet.
 - **ERC-20 only.** NFT approvals, both single-token `approve` and `setApprovalForAll`, are
   not shown. An empty table does not mean the wallet has no NFT approvals.
-- **One bad token fails the whole scan.** If a token's `allowance()` call reverts, the
-  scan returns an error instead of skipping that token.
+- **At most 300 pairs per scan.** A wallet with more token/spender pairs in the window gets
+  the first 300 and a note that the list is incomplete. Tokens whose `allowance()` reverts
+  are skipped, and the results say how many.
 - **No pagination or caching.** Every scan re-queries from scratch.
 - **Only exact max values count as unlimited.** An approval that isn't exactly one of the two max values shows as a number and isn't highlighted, however large it is.
 - **The per-IP limit depends on Render's network.** The 3-hop count matches Render's setup as of November 2026. If Render adds or removes a proxy, the limiter would count the wrong address without any error. The counts are also kept in memory, so they reset whenever the server restarts or sleeps.
