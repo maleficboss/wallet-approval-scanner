@@ -13,9 +13,10 @@ onRevoke=App's handleRevoke
 onScanAgain=rescans scannedAddress
 scanning=true while a scan is running (disables "Scan again")
 lastScanned=the "Last scanned" text, e.g. "6s ago"
+scanInfo={ truncated, skipped, pairsFound } from the last scan, or null
 */
 
-function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scanning, lastScanned }){
+function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scanning, lastScanned, scanInfo }){
     // Phase 1: Render
     // A summary card, the gas notice, then the table, or an empty state when nothing came back.
     // The caption under the table says what a short or empty list does and doesn't mean.
@@ -78,6 +79,19 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
                 <div className="card empty">
                     <p className="empty-title">No approvals found in about the last hour.</p>
                 </div>
+            )}
+
+            {scanInfo?.truncated && (
+                <p className="notice">
+                    <InfoIcon />
+                    <span>This wallet has {scanInfo.pairsFound} token and spender pairs in the window. Only the first 300 were checked, so the list above is not complete.</span>
+                </p>
+            )}
+            {scanInfo?.skipped > 0 && (
+                <p className="notice">
+                    <InfoIcon />
+                    <span>{scanInfo.skipped} {scanInfo.skipped === 1 ? "approval" : "approvals"} couldn't be read because the token contract rejected the allowance check, so {scanInfo.skipped === 1 ? "it isn't" : "they aren't"} shown.</span>
+                </p>
             )}
 
             <p className="caption">

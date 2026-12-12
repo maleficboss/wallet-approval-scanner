@@ -27,6 +27,8 @@ function App(){
     // true once a scan has run past 5s, usually because the free-tier server is waking up
     const [slow, setSlow] = useState(false);
     const [error, setError] = useState(null);
+    // scanInfo: what the last scan couldn't cover (truncated list, skipped tokens), shown under the table
+    const [scanInfo, setScanInfo] = useState(null);
     // true once a scan of the current field value has succeeded; false again when the field changes
     const [searched, setSearched] = useState(false);
 
@@ -118,6 +120,7 @@ function App(){
             // res.ok: the backend answered with a 2xx status
             if(res.ok){
                 setRevoke(parsed.data);
+                setScanInfo({ truncated: Boolean(parsed.truncated), skipped: parsed.skipped || 0, pairsFound: parsed.pairsFound || 0 });
                 // keep only statuses whose revoke is still running; inFlightKeys is declared
                 // further down, which is fine because runScan only runs after App has finished rendering
                 setStatus((prev) => {
@@ -419,7 +422,7 @@ function App(){
                         <Results
                             scannedAddress={scannedAddress} rows={revoke} statusFor={statusFor}
                             onRevoke={handleRevoke} onScanAgain={scanAgain} scanning={loading}
-                            lastScanned={formatAgo(timer)}
+                            lastScanned={formatAgo(timer)} scanInfo={scanInfo}
                         />
                     )}
 
