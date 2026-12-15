@@ -61,33 +61,31 @@ spender on the same token five times produces five logs but needs one `allowance
 Pairs go into a `Set`, and each token's `decimals()` and `symbol()` are read once per
 token, not once per pair.
 
-**Token reads are batched through Multicall3.** Every `allowance()`, `decimals()` and
-`symbol()` read is packed into Multicall3's `aggregate3` (at
-`0xcA11bde05977b3631167028862bE2a173976CA11`, the same address on Sepolia and mainnet), up
-to 100 reads per `eth_call`. A wallet with 157 approvals now costs 2 `eth_call`s instead of
-471 simultaneous ones, which a free-tier RPC throttled until the scan failed. Each read is
-sent with `allowFailure`, so a token whose `allowance()` reverts is skipped and counted
-instead of failing the whole scan. If Multicall3 can't be reached, reads fall back to single
-calls, five at a time. A scan reads at most 300 token/spender pairs and must answer within
-25 seconds; past either limit the response says so.
+**One snapshot per scan.** The server verifies Sepolia, records the current block and
+uses it for every allowance and metadata call. The result includes the owner, block
+range and observation time. A full window includes the current block and 300 preceding
+blocks. Discovery stops at the 301st unique pair. In that case, the pair count is a
+lower bound, and only the first 300 are checked.
 
-**"Unlimited" is checked against two values.** The usual one is `MaxUint256`
-(2²⁵⁶ − 1). Some tokens, such as UNI and COMP, store allowances as `uint96`; approving
-them for `MaxUint256` stores 2⁹⁶ − 1 instead. So `(1n << 96n) - 1n` also counts as
-unlimited.
+**Multicall3 batches at most 100 reads.** For 157 spenders on one token, the scanner
+needs 159 reads in two batches. For 157 different tokens it needs 471 reads in five
+batches. If a batch reverts, only the failed batch falls back to individual calls with
+up to five workers. The server permits four concurrent scans per instance. A scan
+has a 25-second deadline, a 10-second timeout per RPC call and a 4 MiB limit per
+RPC response. Disconnecting or cancelling stops outstanding work.
 
-**Missing token metadata doesn't kill the scan.** `symbol()` and `decimals()` are optional
-in ERC-20, and some deployed tokens omit them or return malformed data. A failed or malformed read returns `null` for that field (a `bytes32` symbol, as on older tokens such as MKR, is decoded too) and
-the scan continues: the row shows the token's address without a symbol, or the raw amount
-marked "decimals unknown". Any other error, such as a rate limit, is rethrown.
-A failed `allowance()` read skips that pair (see the Multicall3 section below).
+**Amounts stay exact.** The display formats the raw integer as decimal digits and
+supports decimal counts from 0 through 255. Missing metadata falls back to the token
+address or raw units. The maximum uint256 value is marked Unlimited. The maximum
+uint96 value is marked as a possible 96-bit maximum because it may be a finite
+allowance on another token. Both labels show the full amount.
 
-**The RPC key never reaches the browser.** The React app talks only to the Express
-backend, and only the backend holds the Alchemy URL. Even so, the key leaked once during
-testing: when the RPC returned a server error, ethers v6 included the full request URL,
-key and all, in `error.message`, and the original 500 handler sent that message to the
-client. The key was rotated, and error responses now return fixed strings, with the real
-error logged on the server only.
+**Privacy.** The frontend sends the address in the body of a no-store POST request.
+The backend sends the lookup to the configured Sepolia provider. Application error
+logs contain a request ID, elapsed time and a fixed category. The site serves its
+own fonts. Render and the RPC provider can retain their own request logs. Review
+retention and redaction settings with each service. The legacy GET route puts the
+address in the request path, so use POST for new integrations.
 
 **Rate limits answer properly.** A 429 from the provider comes back to the client as a 429
 with a `Retry-After: 10` header and a readable message, not a generic 500.
@@ -184,13 +182,18 @@ another origin, set `ALLOWED_ORIGINS` in `backend/.env`.
 3. To revoke, press **Connect wallet**. The connected wallet must be the one you scanned,
    and it must be on Sepolia. Otherwise the app tells you what to change instead of
    sending a transaction.
-4. Press **Revoke** on a row and confirm in your wallet. The button shows the progress,
-   and an Etherscan link appears once the transaction is sent.
+4. Press **Revoke** to review the full addresses, current and new allowance, and
+   estimated Sepolia ETH fee. Choose **Continue to wallet** to recheck the allowance
+   and request confirmation. The final fee can differ from the estimate.
+5. Use **Cancel scan** to stop a lookup. The browser times out after 75 seconds to
+   allow for a cold start. Changing the address clears the old result.
 
 ### API
 
 | Route | Returns |
 |---|---|
+| `POST /approvals` | Live scan with a JSON body containing the `address` field |
+| `GET /ready` | 200 if the RPC reports Sepolia, otherwise 503 |
 | `GET /approvals/:address` | `{ success, data: [...] }`, a live scan of that address |
 | `GET /approvals` | static sample data from `backend/list.js`; the frontend doesn't use it |
 
@@ -200,7 +203,9 @@ another origin, set `ALLOWED_ORIGINS` in `backend/.env`.
 
 Run `npm ci` and `npm test` in both `backend` and `build1`. In `build1`, also run
 `npm run lint` and `npm run build`. The tests use synthetic data and a simulated
-wallet, with no live signatures or RPC credentials.
+wallet, with no live signatures or RPC credentials. GitHub Actions runs the tests,
+frontend lint and build, and dependency audits on pushes to main. Both packages
+pin the ws dependency under ethers to 8.23.0. Revisit the override when updating ethers.
 
 ## Known limits
 
@@ -217,7 +222,7 @@ These are real constraints, not bugs:
   the first 300 and a note that the list is incomplete. Tokens whose `allowance()` reverts
   are skipped, and the results say how many.
 - **No pagination or caching.** Every scan re-queries from scratch.
-- **Only exact max values count as unlimited.** An approval that isn't exactly one of the two max values shows as a number and isn't highlighted, however large it is.
+- **Allowance labels are hints.** Check the token contract and the exact amount before acting.
 - **The per-IP limit depends on Render's network.** The 3-hop count matches Render's setup as of November 2026. If Render adds or removes a proxy, the limiter would count the wrong address without any error. The counts are also kept in memory, so they reset whenever the server restarts or sleeps.
 
 ---

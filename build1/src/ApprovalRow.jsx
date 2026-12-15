@@ -1,8 +1,7 @@
-import { truncateAddress } from "./format";
+import { truncateAddress, formatAllowance, tokenSymbol } from "./format";
 import { addressUrl, txUrl } from "./links";
 import { ArrowUpRight, CheckIcon, WarningIcon } from "./icons";
 import CopyButton from "./CopyButton";
-import { ethers } from "ethers";
 
 /*
 Props (all from Results, which gets them from App):
@@ -10,14 +9,14 @@ id=row number from the backend (1-based); passed back to onRevoke so App can fin
 token=token contract address
 spender=address the wallet allowed to move this token
 amount=current allowance as a string, the raw on-chain number with no decimals applied
-isUnlimited=true when the backend matched amount to max uint256 or max uint96
+Maximum values are classified from the raw integer.
 decimals=the token's decimals, or null if the contract doesn't expose them
 symbol=the token's symbol, or null if the contract doesn't expose one
 status=this row's revoke progress from App, { state, hash }, or undefined if no revoke has started
 onRevoke=App's handleRevoke, which sends approve(spender, 0)
 */
 
-function ApprovalRow({ token, spender, amount, id, onRevoke, isUnlimited, decimals, symbol, status }){
+function ApprovalRow({ token, spender, amount, id, onRevoke, decimals, symbol, status }){
     // Phase 1: Revoke status to button
     // Reads this row's revoke state and picks the button's label, look and whether it can be clicked.
     //   no state         "Revoke", clickable
@@ -49,34 +48,13 @@ function ApprovalRow({ token, spender, amount, id, onRevoke, isUnlimited, decima
     }
 
 
-    // Phase 2: Formatting helpers
-    // cleanSymbol cuts token symbols longer than 8 characters.
-    // formattedAmount turns the raw on-chain number into a readable one using the token's
-    // decimals, shows "<0.0001" for dust, and returns null when decimals are unknown,
-    // so the cell can show the raw number and say why.
-    // parseFloat is fine for display but rounds after about 15 significant digits.
-    const cleanSymbol = (clean) => {
-        if(!clean) return null;
-        return clean.length > 8 ? `${clean.slice(0, 8)}…` : clean;
-    };
-
-    const formattedAmount = (raw) => {
-        if(decimals == null) return null;
-        const num = parseFloat(ethers.formatUnits(raw, decimals));
-        if(num > 0 && num < 0.0001) return "<0.0001";
-        return num.toLocaleString("en-US", { maximumFractionDigits: 4 });
-    };
-
-
-    // Phase 3: Prepare what the row shows
-    // Runs the helpers once, before the JSX, so the markup below only reads finished values.
-    // The avatar shows the symbol's first character, or "?" when there is no symbol.
-    // Array.from splits by character, so a symbol starting with an emoji isn't cut in half.
-    const displaySymbol = cleanSymbol(symbol);
+    const isUnlimited = BigInt(amount) === (1n << 256n) - 1n;
+    const possibleMax = BigInt(amount) === (1n << 96n) - 1n;
+    const displaySymbol = tokenSymbol(symbol);
     const shortToken = truncateAddress(token);
     const shortSpender = truncateAddress(spender);
     const avatar = displaySymbol ? Array.from(displaySymbol)[0].toUpperCase() : "?";
-    const readable = formattedAmount(amount);
+    const readable = formatAllowance(amount, decimals);
     const tokenName = displaySymbol || shortToken;
 
 
@@ -104,25 +82,25 @@ function ApprovalRow({ token, spender, amount, id, onRevoke, isUnlimited, decima
                             </>
                         )}
                     </div>
+                    <CopyButton value={token} label="Copy token address" />
+                    <a className="icon-btn" href={addressUrl(token)} target="_blank" rel="noopener noreferrer"
+                        aria-label="Open token on Sepolia Etherscan"><ArrowUpRight size={12} /></a>
                 </div>
             </td>
 
             <td data-cell="amount" data-label="Approved amount" role="cell">
                 {isRevoked && <span className="muted">Revoked</span>}
-                {!isRevoked && isUnlimited && (
-                    <span className="pill-unlimited"><WarningIcon size={12} /> Unlimited</span>
-                )}
-                {!isRevoked && !isUnlimited && readable !== null && (
+                {!isRevoked && <>
+                    {(isUnlimited || possibleMax) && (
+                        <span className="pill-unlimited"><WarningIcon size={12} />
+                            {isUnlimited ? "Unlimited" : "Possible 96-bit maximum"}
+                        </span>
+                    )}
                     <span className="amount">
-                        {readable}{displaySymbol && <span className="amount-unit"> {displaySymbol}</span>}
+                        {readable ?? amount}{readable && displaySymbol && <span className="amount-unit"> {displaySymbol}</span>}
                     </span>
-                )}
-                {!isRevoked && !isUnlimited && readable === null && (
-                    <>
-                        <span className="amount">{amount}</span>
-                        <div className="asset-sub">Raw, decimals unknown</div>
-                    </>
-                )}
+                    {readable === null && <div className="asset-sub">Raw units, decimals unknown</div>}
+                </>}
             </td>
 
             <td data-cell="spender" data-label="Approved spender" role="cell">

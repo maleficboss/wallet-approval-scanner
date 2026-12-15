@@ -50,7 +50,7 @@ function Stage({ phase, slow, ready, total, incomplete }){
         inside = (
             <div>
                 <div className="disc-count">{total}</div>
-                <div className="disc-sub">{total === 1 ? "approval found" : "approvals found"}</div>
+                <div className="disc-sub">{total === 1 ? "open approval" : "open approvals"}</div>
             </div>
         );
     }else{

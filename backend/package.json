@@ -18,5 +18,10 @@
     "ethers": "^6.17.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.3"
+  },
+  "overrides": {
+    "ethers": {
+      "ws": "8.23.0"
+    }
   }
 }

@@ -16,7 +16,7 @@ lastScanned=the "Last scanned" text, e.g. "6s ago"
 scanInfo=verified and unverified pair counts from the last scan
 */
 
-function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scanning, lastScanned, scanInfo }){
+function Results({ scannedAddress, rows, openCount, statusFor, onRevoke, onScanAgain, scanning, lastScanned, scanInfo }){
     // Phase 1: Render
     // A summary card, the gas notice, then the table, or an empty state when nothing came back.
     // The caption under the table says what a short or empty list does and doesn't mean.
@@ -27,9 +27,9 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
             {!scanInfo.complete && (
                 <p className="notice coverage-warning" role="alert">
                     <span>
-                        <strong>Scan incomplete.</strong> Verified {scanInfo.verified} of {scanInfo.pairsFound} token and spender pairs.
+                        <strong>Scan incomplete.</strong> Verified {scanInfo.verified} of {scanInfo.pairsLowerBound && "at least "}{scanInfo.pairsFound} token and spender pairs.
                         {scanInfo.skipped > 0 && ` Could not read ${scanInfo.skipped}.`}
-                        {scanInfo.omitted > 0 && ` The scan limit left ${scanInfo.omitted} unchecked.`}
+                        {scanInfo.omitted > 0 && ` The scan limit left at least ${scanInfo.omitted} unchecked.`}
                         {" "}Other approvals may still be open.
                     </span>
                 </p>
@@ -48,7 +48,7 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
                 </div>
                 <div className="stat">
                     <div className="stat-label">{scanInfo.complete ? "Approvals" : "Verified open"}</div>
-                    <div className="stat-value">{!scanInfo.complete && !rows.length ? "Unknown" : rows.length}</div>
+                    <div className="stat-value">{!scanInfo.complete && !openCount ? "Unknown" : openCount}</div>
                 </div>
                 <div className="stat">
                     <div className="stat-label">Last scanned</div>
@@ -80,7 +80,7 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
                                 <ApprovalRow
                                     key={row.id} id={row.id} token={row.token} spender={row.spender}
                                     amount={row.amount} decimals={row.decimals} symbol={row.symbol}
-                                    isUnlimited={row.isUnlimited} status={statusFor(row)} onRevoke={onRevoke}
+                                    status={statusFor(row)} onRevoke={onRevoke}
                                 />
                             ))}
                         </tbody>
@@ -96,6 +96,8 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
             )}
 
             <p className="caption">
+                Sepolia blocks {scanInfo.firstBlock} to {scanInfo.lastBlock}, observed at {new Date(scanInfo.observedAt).toLocaleTimeString()}.{" "}
+                {rows.length > openCount && `${rows.length - openCount} revoked. `}
                 ERC-20 approvals from about the last hour on Ethereum Sepolia. A short or empty list
                 doesn't mean the wallet has no older approvals or NFT approvals.
             </p>

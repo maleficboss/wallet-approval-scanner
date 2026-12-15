@@ -8,11 +8,12 @@ import Logo from "./Logo";
 import Nav from "./Nav";
 import ScanForm from "./ScanForm";
 import Stage from "./Stage";
+import RevokeReview from "./RevokeReview";
 import Results from "./Results";
 import About from "./About";
 import Footer from "./Footer";
 import Toast from "./Toast";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ethers } from "ethers";
 
 // backend base URL: localhost in development, the deployed backend in production
@@ -37,7 +38,11 @@ function App(){
     // timer: seconds since the last successful scan
     const [timer, setTimer] = useState(0)
 
-    // counts successful scans. 0 = nothing scanned yet: no results section, no timer running
+    const [review, setReview] = useState(null);
+    const request = useRef(null);
+    useEffect(() => () => request.current?.abort(), []);
+
+    // Timestamp of the latest completed scan.
     const [lastScan, setLastScan] = useState(0);
 
     // wallet and revoke flow
@@ -62,12 +67,12 @@ function App(){
     const canScan = isValid && !loading;
     const showHint = paste !== "" && !isValid;
 
-    // phase: what the disc in the middle shows. Results stay up while the field is edited,
-    // because the summary card names the address they belong to.
+    const sameOwner = isValid && ethers.getAddress(paste) === scannedAddress;
+    const openCount = revoke.filter(row => statusFor(row)?.state !== "revoked").length;
     let phase = "idle";
     if(loading) phase = "loading";
     else if(error) phase = "error";
-    else if(lastScan > 0) phase = "results";
+    else if(lastScan > 0 && sameOwner && searched) phase = "results";
     const hasResults = phase === "results";
 
 
@@ -79,6 +84,11 @@ function App(){
         // take what was typed and store it as the field's value
         const {value} = e.target;
         setPasted(value);
+        setError(null);
+        setReview(null);
+        setLastScan(0);
+        setRevoke([]);
+        setScanInfo(null);
         setSearched(false);
     }
 
@@ -112,17 +122,27 @@ function App(){
             return;
         }
 
+        if (request.current) return;
+        const controller = new AbortController();
+        request.current = controller;
+        const deadline = setTimeout(() => controller.abort("timeout"), 75000);
         setLoading(true);
         const slowTimer = setTimeout(() => setSlow(true), 5000);
 
         try{
-            const res = await fetch(`${API_URL}/approvals/${address}`);
+            const owner = ethers.getAddress(address);
+            const res = await fetch(`${API_URL}/approvals`, {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ address: owner }), signal: controller.signal,
+                referrerPolicy: "no-referrer", cache: "no-store"
+            });
             const parsed = await res.json();
+            controller.signal.throwIfAborted();
             // res.ok: the backend answered with a 2xx status
             if(res.ok){
                 let coverage;
                 try {
-                    coverage = readCoverage(parsed);
+                    coverage = readCoverage(parsed, owner);
                 } catch {
                     setError("Could not verify the Sepolia scan or its coverage. Please scan again.");
                     return;
@@ -132,17 +152,20 @@ function App(){
                 transactions.clearSettled();
                 setScannedAddress(ethers.getAddress(address));
                 setTimer(0);
-                setLastScan((count) => count + 1); // first success starts the Last scanned timer
+                setLastScan(Date.now());
                 setSearched(true);
             }else{
                 // 400 invalid address, 429 busy or 500 failure: show the backend's message
-                setError(parsed.error || "Unable to get blockchain history.");
+                setError(typeof parsed?.error === "string" ? parsed.error : "Unable to get blockchain history.");
             }
         }
         catch{
             // the request never got an answer, or the answer wasn't JSON
-            setError("Server down or connection timed out");
+            setError(controller.signal.reason === "cancelled" ? "Scan cancelled." :
+                controller.signal.aborted ? "Scan timed out. Try again." : "Could not reach the scanner. Try again.");
         } finally{
+            clearTimeout(deadline);
+            request.current = null;
             setLoading(false);
             clearTimeout(slowTimer);
             setSlow(false);
@@ -173,7 +196,7 @@ function App(){
             }
 
         }catch(error){
-            console.error(error.code, error.message);
+
             if(error.code === "ACTION_REJECTED"){
                 setWalletError("Connection was cancelled.");
             }else{
@@ -225,7 +248,13 @@ function App(){
 
     function handleRevoke(id) {
         const row = revoke.find(item => item.id === id);
-        if (row) return transactions.revoke(pairFor(row));
+        if (row) setReview({ ...pairFor(row), amount: row.amount, decimals: row.decimals });
+    }
+
+    function confirmRevoke() {
+        if (!review || review.owner !== scannedAddress || !hasResults) return;
+        setReview(null);
+        return transactions.revoke(review);
     }
 
     // Phase 10: "Last scanned" timer
@@ -234,7 +263,7 @@ function App(){
     useEffect(() => {
         if(lastScan === 0) return;
         const interval = setInterval(() => {
-            setTimer((previous) => previous + 1);
+            setTimer(Math.max(0, Math.floor((Date.now() - lastScan) / 1000)));
         }, 1000);
 
         return () =>{
@@ -268,6 +297,9 @@ function App(){
                                 loading={loading} canScan={canScan} showHint={showHint} error={error}
                             />
 
+                            {loading && <button type="button" className="btn-outline btn-small cancel-scan"
+                                onClick={() => request.current?.abort("cancelled")}>Cancel scan</button>}
+
                             <div className="hero-meta">
                                 <a className="btn-outline" href="#how-it-works">How it works</a>
                                 <span className="meta-note">Testnet only · about one hour of history</span>
@@ -284,7 +316,7 @@ function App(){
 
                         <Stage
                             phase={phase} slow={slow} ready={isValid && !searched}
-                            total={revoke.length} incomplete={scanInfo?.complete === false}
+                            total={openCount} incomplete={scanInfo?.complete === false}
                         />
                     </section>
 
@@ -305,12 +337,13 @@ function App(){
 
                     {hasResults && (
                         <Results
-                            scannedAddress={scannedAddress} rows={revoke} statusFor={statusFor}
+                            scannedAddress={scannedAddress} rows={revoke} openCount={openCount} statusFor={statusFor}
                             onRevoke={handleRevoke} onScanAgain={scanAgain} scanning={loading}
                             lastScanned={formatAgo(timer)} scanInfo={scanInfo}
                         />
                     )}
 
+                    {review && <RevokeReview pair={review} onConfirm={confirmRevoke} onCancel={() => setReview(null)} />}
                     <About />
                 </main>
 

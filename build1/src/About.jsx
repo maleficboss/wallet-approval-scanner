@@ -9,7 +9,7 @@ const HOW = [
     {
         num: "02", title: "Flags unlimited approvals",
         body: (
-            <>Checks for both values tokens use for unlimited: 2<sup>256</sup> − 1, and 2<sup>96</sup> − 1 for tokens like UNI and COMP.</>
+            <>The 256-bit maximum is flagged as unlimited. A 96-bit maximum can also be a finite allowance, so check the exact amount.</>
         ),
     },
     {
@@ -59,6 +59,11 @@ function About(){
                         </li>
                     ))}
                 </ul>
+                <p className="caption">
+                    Your address goes to our Render backend and the configured Sepolia RPC provider for this lookup.
+                    Hosting and RPC services may keep request logs. The app stores pending revokes in this browser.
+                    Fonts are served with the site.
+                </p>
             </section>
         </>
     );

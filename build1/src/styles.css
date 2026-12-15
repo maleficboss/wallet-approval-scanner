@@ -27,8 +27,8 @@
     --shadow-card: 0 1px 2px rgb(16 24 40 / 4%), 0 10px 30px rgb(16 24 40 / 6%);
     --shadow-pill: 0 1px 2px rgb(16 24 40 / 5%), 0 6px 18px rgb(16 24 40 / 7%);
 
-    --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
     --gutter: clamp(16px, 4vw, 48px);
     --max: 1280px;
@@ -787,3 +787,32 @@ section[id] { scroll-margin-top: 16px; }
     *, *::before, *::after { transition-duration: 0.01ms !important; }
     .spinner, .disc-spinner { animation-duration: 2.4s; }
 }
+
+
+/* Long token amounts and full addresses must remain readable at phone widths. */
+.amount { display: block; overflow-wrap: anywhere; }
+.asset { gap: 6px; flex-wrap: wrap; }
+.asset-text { min-width: min-content; }
+.approvals td[data-cell="amount"] { max-width: 30ch; }
+.pill-unlimited { margin-bottom: 4px; }
+.review {
+    width: min(500px, 92vw);
+    max-height: 90dvh;
+    padding: 24px;
+    color: var(--ink);
+    border: 0;
+    border-radius: var(--radius-card);
+}
+.review::backdrop { background: rgb(10 10 10 / 45%); }
+.review p, .review dt { color: var(--muted); font-size: 13px; }
+.review dt { margin-top: 12px; }
+.review dd { margin: 0; overflow-wrap: anywhere; font: 14px/1.5 var(--font-mono); }
+.review [role="alert"] { color: var(--red); }
+.review-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: end; margin-top: 18px; }
+@media (max-width: 559px) {
+    .approvals tbody tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "asset" "amount" "spender" "action"; }
+    .approvals td:last-child { text-align: left; }
+    .action { align-items: flex-start; }
+}
+
+.cancel-scan { margin-top: 12px; }
