@@ -94,22 +94,24 @@ with a `Retry-After: 10` header and a readable message, not a generic 500.
 Separately, each IP may start five scans a minute; past that the backend answers 429 with `Retry-After: 60`, so one visitor can't use up the RPC quota.
 On Render, requests pass through Cloudflare and Render's own proxy before reaching Express, so `trust proxy` is set to exactly 3 hops. The number was checked on the live server, including with a forged `X-Forwarded-For` header. Set too low, every visitor shows up as a Cloudflare address and they all share one limit. Set too high, anyone can send a fake IP with each request and never hit the limit.
 
-**Revoking verifies rather than assumes.** Before anything is sent, the app checks the
-wallet live at click time: a wallet is installed, it is connected, it is on Sepolia, and it
-is the same address that was scanned. After `approve(spender, 0)` is sent, the app polls
-for the receipt every 3 seconds, checks `receipt.status === 1`, then does a fresh
-`allowance()` read. The row is only marked revoked if that read returns `0`. It polls
-`getTransactionReceipt` itself instead of using ethers' `tx.wait()`, which in testing
-sometimes had not resolved minutes after Etherscan already showed the transaction as
-mined. An in-flight `Set` keyed by owner + token + spender stops a double click from
-sending the same revoke twice.
+**Scan coverage is explicit.** Each scan checks the RPC chain ID against Sepolia. The
+response includes `chainId`, `pairsFound`, `verified`, `skipped`, `truncated` and `complete`.
+Verified pairs include zero allowances. Only positive allowances appear in `data`.
+The UI reports an incomplete scan if any allowance could not be verified or the pair cap
+was reached with more pairs left. Provider timeouts during fallback reads fail the scan.
 
-If the transaction reverts, or the allowance is not zero afterwards, the row shows
-**Failed** and can be retried. If no receipt arrives within about three minutes, or
-anything fails after the transaction was sent, the row shows **Unconfirmed** with its
-Etherscan link and the button stays locked: the transaction may still be mined, so a
-retry would risk sending a second one. Scanning again clears the state. A revoke that went
-through drops off the list, and one that didn't shows **Revoke** again.
+**Revocation stays on Sepolia.** The app watches for wallet changes while preparing
+the request, rechecks the owner and network, then sends a chain-bound request for
+`approve(spender, 0)`. It keeps the wallet's transaction hash without waiting for a
+second lookup. Revoked requires a successful receipt and a fresh allowance of zero.
+
+**Pending transactions survive rescans and reloads.** The app stores unresolved
+revokes in local storage under the chain, owner, token and spender. The transaction
+hash is public. No private keys are stored. Scanning works without browser storage,
+but revoking requires it. After a timeout or receipt error, use **Check status** on
+Sepolia. This performs only reads and keeps the row locked until the outcome is
+verified. If no hash was returned, check wallet activity before taking further action.
+Clearing site data removes these local records. They do not sync across devices.
 
 ---
 
@@ -194,12 +196,17 @@ another origin, set `ALLOWED_ORIGINS` in `backend/.env`.
 
 ---
 
+## Tests
+
+Run `npm ci` and `npm test` in both `backend` and `build1`. In `build1`, also run
+`npm run lint` and `npm run build`. The tests use synthetic data and a simulated
+wallet, with no live signatures or RPC credentials.
+
 ## Known limits
 
 These are real constraints, not bugs:
 
-- **Sepolia only.** The revoke check is hardcoded to chain ID `11155111`, and the backend
-  scans whichever chain its `RPC_URL` points to.
+- **Sepolia only.** Both the scanner and wallet checks require chain ID `11155111`.
 - **About one hour of history.** The 300-block lookback keeps the scan inside free-tier
   RPC limits. A wallet's older approvals are not found. Covering full history needs an
   indexer or a paid log API, which is the main thing standing between this and a tool

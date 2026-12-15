@@ -3,7 +3,7 @@
 // works black on the white disc and in the nav.
 // This is a hand-drawn approximation of the mockup. If you have the original SVG,
 // replace the <path> elements below with it and keep the props.
-function Logo({ size = 24, className }){
+function Logo({ size = 24, className = undefined }){
     return (
         <svg
             viewBox="0 0 64 64" width={size} height={size} className={className}

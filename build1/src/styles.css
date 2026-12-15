@@ -287,7 +287,7 @@ section[id] { scroll-margin-top: 16px; }
     font-family: var(--font-mono);
     font-size: 13.5px;
 }
-.address-input::placeholder { color: var(--muted-2); }
+.address-input::placeholder { color: var(--muted); opacity: 1; }
 .address-input[aria-invalid="true"] { border-color: var(--red-line); }
 .address-input:disabled { color: var(--muted); }
 
@@ -487,6 +487,23 @@ section[id] { scroll-margin-top: 16px; }
     font-size: 13px;
 }
 .notice svg { flex: none; margin-top: 3px; }
+
+.coverage-warning { color: var(--amber-ink); background: var(--amber-bg); }
+.partial-label { display: block; max-width: 10ch; font-size: 20px; line-height: 1.2; }
+.pending-revoke { flex-wrap: wrap; align-items: center; }
+.pending-revoke span { flex: 1 1 250px; }
+.pending-revoke a { color: inherit; }
+
+.copy-fallback {
+    width: min(480px, 90vw);
+    padding: 22px;
+    border: 0;
+    border-radius: var(--radius-card);
+    color: var(--ink);
+    font: 15px/1.5 var(--font-sans);
+}
+.copy-fallback::backdrop { background: rgb(10 10 10 / 45%); }
+.copy-fallback input { width: 100%; padding: 10px; margin: 16px 0; font: 14px var(--font-mono); }
 
 .table-card { overflow: hidden; }
 

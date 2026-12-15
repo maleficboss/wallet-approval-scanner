@@ -26,7 +26,7 @@ const BENDS = {
 // Ring sizes as multiples of the disc's diameter.
 const RINGS = [1.55, 2.15, 2.9, 3.8, 4.9];
 
-function Stage({ phase, slow, ready, total }){
+function Stage({ phase, slow, ready, total, incomplete }){
     // Phase 1: Caption under the disc
     // There is none once results are in: the disc itself says what was found.
     let caption = null;
@@ -44,7 +44,9 @@ function Stage({ phase, slow, ready, total }){
     // results: the count on a black disc. Otherwise the logo, with a spinning ring while scanning.
     const isResults = phase === "results";
     let inside;
-    if(isResults){
+    if (isResults && incomplete) {
+        inside = <strong className="partial-label">Scan incomplete</strong>;
+    } else if(isResults){
         inside = (
             <div>
                 <div className="disc-count">{total}</div>
@@ -68,7 +70,7 @@ function Stage({ phase, slow, ready, total }){
             <div className="disc-wrap">
                 <div className="rings" aria-hidden="true">
                     {RINGS.map((scale) => (
-                        <span key={scale} className="ring" style={{ "--ring": scale }} />
+                        <span key={scale} className="ring" style={/** @type {import("react").CSSProperties} */ ({ "--ring": scale })} />
                     ))}
                 </div>
                 <div role="status" className="disc-status">

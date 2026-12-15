@@ -1,6 +1,7 @@
 // Small line icons drawn on a 16x16 grid. They take their colour from the text around them
 // (currentColor) and are hidden from screen readers: the button or link they sit in
 // carries the label.
+/** @type {import("react").SVGProps<SVGSVGElement>} */
 const base = {
     viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.75,
     strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true

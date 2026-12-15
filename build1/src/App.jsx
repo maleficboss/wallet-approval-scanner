@@ -1,6 +1,8 @@
-import { SEPOLIA_CHAIN_ID, tokenAbi, waitForReceipt } from "./chain";
-import { formatAgo } from "./format";
-import { REPO_URL, X_URL } from "./links";
+import { approvalKey } from "./pending";
+import { useRevokes } from "./useRevokes";
+import { readCoverage } from "./coverage";
+import { formatAgo, truncateAddress } from "./format";
+import { REPO_URL, X_URL, txUrl } from "./links";
 import { ArrowDown } from "./icons";
 import Logo from "./Logo";
 import Nav from "./Nav";
@@ -10,7 +12,7 @@ import Results from "./Results";
 import About from "./About";
 import Footer from "./Footer";
 import Toast from "./Toast";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ethers } from "ethers";
 
 // backend base URL: localhost in development, the deployed backend in production
@@ -41,13 +43,13 @@ function App(){
     // wallet and revoke flow
     // scannedAddress: checksummed address of the last successful scan; only this wallet may revoke
     // account: the connected wallet's address, set by connectWallet and the accountsChanged listener; shown on the Connect button.
-    // status: revoke progress per approval, keyed by getApprovalKey: { state, hash }
+    // transactions keeps pending revokes separate from scan results.
     // walletError: wallet problems, kept apart from error so they don't hide the results
     const [scannedAddress, setScannedAddress] = useState("");
     const [account, setAccount] = useState(null);
-    const [status, setStatus] = useState({});
     const [walletError, setWalletError] = useState("");
     const [connecting, setConnecting] = useState(false);
+    const transactions = useRevokes(setWalletError);
 
     // Phase 3: Values worked out from state
     // Recalculated on every render instead of being stored, so they can never go stale.
@@ -85,8 +87,7 @@ function App(){
     // "Scan again" calls runScan with the address already scanned, so it can't pick up
     // a half-edited field. runScan clears the last result, rejects an invalid
     // address before any request is sent, then calls the backend.
-    // On success it stores the approvals, drops old revoke statuses (except revokes still
-    // in progress), saves the checksummed address that was scanned and restarts the timer.
+    // On success, keep pending revokes and reset only settled rows and the timer.
     // On failure it shows the backend's message. finally always turns loading off.
     function handleSubmit(e){
         e.preventDefault();
@@ -119,15 +120,16 @@ function App(){
             const parsed = await res.json();
             // res.ok: the backend answered with a 2xx status
             if(res.ok){
+                let coverage;
+                try {
+                    coverage = readCoverage(parsed);
+                } catch {
+                    setError("Could not verify the Sepolia scan or its coverage. Please scan again.");
+                    return;
+                }
                 setRevoke(parsed.data);
-                setScanInfo({ truncated: Boolean(parsed.truncated), skipped: parsed.skipped || 0, pairsFound: parsed.pairsFound || 0 });
-                // keep only statuses whose revoke is still running; inFlightKeys is declared
-                // further down, which is fine because runScan only runs after App has finished rendering
-                setStatus((prev) => {
-                    return Object.fromEntries(
-                        Object.entries(prev).filter(([key]) => inFlightKeys.current.has(key))
-                    )
-                })
+                setScanInfo(coverage);
+                transactions.clearSettled();
                 setScannedAddress(ethers.getAddress(address));
                 setTimer(0);
                 setLastScan((count) => count + 1); // first success starts the Last scanned timer
@@ -213,47 +215,18 @@ function App(){
 
     }, []);
 
-    // Phase 9: Revoke guards
-    // getRevokeBlocker asks the wallet directly (eth_accounts, which opens no prompt) instead of
-    // trusting account state. It returns the first problem as a message, or null when a
-    // revoke can go ahead. Checks in order: a wallet exists, it's connected, it's on Sepolia,
-    // and it's the same wallet that was scanned.
-    async function getRevokeBlocker(){
-        if(!window.ethereum) return "No browser wallet found. Install one, such as MetaMask, to revoke.";
-
-        try{
-            const browserProvider = new ethers.BrowserProvider(window.ethereum);
-            const  accounts = await browserProvider.send("eth_accounts", []);
-            if(!accounts || accounts.length === 0){
-                return "Connect your wallet to revoke.";
-            }
-
-            const connectedAddress = ethers.getAddress(accounts[0]);
-            const network = await browserProvider.getNetwork();
-            const networkId = Number(network.chainId);
-
-            if(networkId !== SEPOLIA_CHAIN_ID){
-                return "Switch your wallet to Ethereum Sepolia."
-            }
-            if(connectedAddress !== scannedAddress){
-                return "Connect the wallet you scanned.";
-            }
-        }catch(error){
-            console.error(error.message);
-            return "Couldn't check your wallet. Try again.";
-        }
-
-        return null;
+    function pairFor(row) {
+        return { owner: scannedAddress, asset: row.token, spender: row.spender };
     }
 
-    // getApprovalKey names one approval as "owner-token-spender", all checksummed.
-    // Statuses are keyed by this, not by row id, because ids are positions and can shift between scans.
-    function getApprovalKey(scannedAddress, token, spender){
-        return `${ethers.getAddress(scannedAddress)}-${ethers.getAddress(token)}-${ethers.getAddress(spender)}`;
+    function statusFor(row) {
+        return transactions.status[approvalKey(pairFor(row))];
     }
-    // inFlightKeys holds the keys of revokes in progress. It's a ref, not state, so it updates
-    // immediately without a re-render: a double click can't start two transactions for one approval.
-    const inFlightKeys = useRef(new Set());
+
+    function handleRevoke(id) {
+        const row = revoke.find(item => item.id === id);
+        if (row) return transactions.revoke(pairFor(row));
+    }
 
     // Phase 10: "Last scanned" timer
     // Does nothing until the first successful scan. Each new success changes lastScan,
@@ -269,110 +242,7 @@ function App(){
     }, [lastScan]);
 
 
-    // Phase 11: Revoke on-chain
-    // updateStatus sets a new state for one approval and merges in extras such as the hash.
-    function updateStatus(key, state, extra){
-        setStatus(prev => ({...prev, [key] : {...prev[key], state, ...extra}}));
-    }
-
-    // handleRevoke sends approve(spender, 0) from the scanned wallet, then confirms the result.
-    // 1. Find the row and its key. Ignore the click if that approval is already being revoked.
-    // 2. Run the guards, then check the signer itself, since that's the account that will sign.
-    // 3. Send the transaction: "awaiting-wallet" while the wallet prompt is open,
-    //    then "confirming" with the hash once it's sent (the row shows an Etherscan link).
-    // 4. Wait for the receipt: none after about 3 minutes = "unconfirmed"; reverted = "failed".
-    // 5. Read the allowance back: 0 = "revoked", anything else = "failed".
-    // 6. On an error: user rejected = clear the status so the button says "Revoke" again;
-    //    error after sending = "unconfirmed" (it may still be mined, so no second send);
-    //    error before sending = "failed".
-    // 7. finally always frees the key, including after an early return.
-    async function handleRevoke(id){
-        // Step 1: find the row and lock its key
-        const row = revoke.find(rev => rev.id === id);
-        if(!row) return;
-        const key = getApprovalKey(scannedAddress, row.token, row.spender);
-
-        if(inFlightKeys.current.has(key)){
-            return;
-        }
-
-        inFlightKeys.current.add(key);
-        setWalletError("");
-        let sentHash = null;
-
-        try{
-            // Step 2: guards; a blocked revoke shows its reason and leaves the row as it was
-            const blocker = await getRevokeBlocker();
-            if(blocker !== null) {
-                setWalletError(blocker);
-                return;
-            }
-
-            const bProvider = new ethers.BrowserProvider(window.ethereum);
-            const signer = await bProvider.getSigner();
-            const resolvedSigner = await signer.getAddress();
-            if(resolvedSigner !== scannedAddress){
-                setWalletError("Connect the wallet you scanned.");
-                return;
-            }
-
-            // Step 3: send approve(spender, 0)
-            const contract = new ethers.Contract(row.token, tokenAbi, signer);
-            updateStatus(key, "awaiting-wallet");
-            const tx = await contract.approve(row.spender, 0n);
-            sentHash = tx.hash;
-            updateStatus(key, "confirming", {hash: tx.hash});
-
-            // Step 4: wait for it to be mined
-            let receipt = await waitForReceipt(bProvider, tx.hash);
-
-            if(receipt === null){
-                updateStatus(key, "unconfirmed");
-                return;
-            }
-            if(receipt.status !== 1){
-                updateStatus(key, "failed");
-                return;
-            }
-
-            // Step 5: read the allowance back (read-only contract, provider instead of signer)
-            const secContract = new ethers.Contract(row.token, tokenAbi, bProvider);
-            const read = await secContract.allowance(scannedAddress, row.spender);
-
-            if(read === 0n){
-                updateStatus(key, "revoked");
-
-            }else{
-                updateStatus(key, "failed");
-            }
-        } catch(error){
-            // Step 6: sort the error by how far the revoke got
-            console.error(error.code, error.message);
-            if(error.code === "ACTION_REJECTED"){
-                setStatus(prev => {
-                    const nextStatus = {...prev};
-                    delete nextStatus[key];
-                    return nextStatus;
-                })
-            }else if(sentHash !== null){
-                updateStatus(key, "unconfirmed");
-            }else{
-                updateStatus(key, "failed");
-            }
-        }finally{
-            // Step 7: free the key
-            inFlightKeys.current.delete(key);
-        }
-    }
-
-
-    // statusFor looks up one row's revoke status by its approval key.
-    function statusFor(row){
-        return status[getApprovalKey(scannedAddress, row.token, row.spender)];
-    }
-
-
-    // Phase 12: Render
+    // Render
     // Nav, then the hero: copy and form on the left, the disc and the three steps on the right.
     // Once a scan succeeds, the Open approvals section appears under the hero. How it works, Limits and the footer
     // are always there. Wallet problems show in a toast fixed to the bottom of the screen.
@@ -414,9 +284,24 @@ function App(){
 
                         <Stage
                             phase={phase} slow={slow} ready={isValid && !searched}
-                            total={revoke.length}
+                            total={revoke.length} incomplete={scanInfo?.complete === false}
                         />
                     </section>
+
+                    {transactions.pending.map(entry => (
+                        <div className="notice pending-revoke" key={approvalKey(entry)} role="status">
+                            <span>
+                                Unconfirmed revoke for {truncateAddress(entry.owner)} on Sepolia.
+                                {" "}Token {truncateAddress(entry.asset)}, spender {truncateAddress(entry.spender)}.
+                                {!entry.hash && " Check your wallet activity. No transaction hash is available."}
+                            </span>
+                            {entry.hash && <>
+                                <a href={txUrl(entry.hash)} target="_blank" rel="noopener noreferrer">View transaction</a>
+                                <button type="button" className="btn-outline btn-small"
+                                    onClick={() => transactions.recheck(entry)}>Check status</button>
+                            </>}
+                        </div>
+                    ))}
 
                     {hasResults && (
                         <Results

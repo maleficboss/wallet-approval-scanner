@@ -13,7 +13,7 @@ onRevoke=App's handleRevoke
 onScanAgain=rescans scannedAddress
 scanning=true while a scan is running (disables "Scan again")
 lastScanned=the "Last scanned" text, e.g. "6s ago"
-scanInfo={ truncated, skipped, pairsFound } from the last scan, or null
+scanInfo=verified and unverified pair counts from the last scan
 */
 
 function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scanning, lastScanned, scanInfo }){
@@ -23,6 +23,17 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
     return (
         <section className="results" id="open-approvals" aria-labelledby="results-title">
             <h2 className="section-title" id="results-title">Open approvals</h2>
+
+            {!scanInfo.complete && (
+                <p className="notice coverage-warning" role="alert">
+                    <span>
+                        <strong>Scan incomplete.</strong> Verified {scanInfo.verified} of {scanInfo.pairsFound} token and spender pairs.
+                        {scanInfo.skipped > 0 && ` Could not read ${scanInfo.skipped}.`}
+                        {scanInfo.omitted > 0 && ` The scan limit left ${scanInfo.omitted} unchecked.`}
+                        {" "}Other approvals may still be open.
+                    </span>
+                </p>
+            )}
 
             <div className="card summary">
                 <div className="summary-address">
@@ -36,8 +47,8 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
                     </div>
                 </div>
                 <div className="stat">
-                    <div className="stat-label">Approvals</div>
-                    <div className="stat-value">{rows.length}</div>
+                    <div className="stat-label">{scanInfo.complete ? "Approvals" : "Verified open"}</div>
+                    <div className="stat-value">{!scanInfo.complete && !rows.length ? "Unknown" : rows.length}</div>
                 </div>
                 <div className="stat">
                     <div className="stat-label">Last scanned</div>
@@ -77,21 +88,11 @@ function Results({ scannedAddress, rows, statusFor, onRevoke, onScanAgain, scann
                 </div>
             ) : (
                 <div className="card empty">
-                    <p className="empty-title">No approvals found in about the last hour.</p>
+                    <p className="empty-title">
+                        {scanInfo.complete ? "No approvals found in about the last hour."
+                            : "Some allowances remain unknown. Try scanning again."}
+                    </p>
                 </div>
-            )}
-
-            {scanInfo?.truncated && (
-                <p className="notice">
-                    <InfoIcon />
-                    <span>This wallet has {scanInfo.pairsFound} token and spender pairs in the window. Only the first 300 were checked, so the list above is not complete.</span>
-                </p>
-            )}
-            {scanInfo?.skipped > 0 && (
-                <p className="notice">
-                    <InfoIcon />
-                    <span>{scanInfo.skipped} {scanInfo.skipped === 1 ? "approval" : "approvals"} couldn't be read because the token contract rejected the allowance check, so {scanInfo.skipped === 1 ? "it isn't" : "they aren't"} shown.</span>
-                </p>
             )}
 
             <p className="caption">

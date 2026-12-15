@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { collectPairs } from "./pairs.js";
+import { verifySepolia, scanResult, isContractRevert } from "./coverage.js";
 import mock from "./list.js";
 import { ethers } from "ethers";
 
@@ -103,7 +104,8 @@ async function readOneByOne(reads, deadline){
                 const returnData = await rpcProvider.call({ to: reads[index].target, data: reads[index].callData });
                 results[index] = { success: true, returnData };
             }catch(error){
-                if(isRateLimit(error)) throw error;
+                // Only an individual contract revert is safe to treat as an unreadable pair.
+                if(isRateLimit(error) || !isContractRevert(error)) throw error;
                 results[index] = { success: false, returnData: "0x" };
             }
         }
@@ -135,14 +137,12 @@ function decodeSymbol(result){
 }
 
 function isRateLimit(error){
-    return error?.error?.code === 429 || error?.code === 429 || error?.info?.responseStatus?.startsWith?.("429");
+    return error?.info?.error?.code === 429 || error?.error?.code === 429 || error?.code === 429 || error?.info?.responseStatus?.startsWith?.("429");
 }
 
 function checkDeadline(deadline){
     if(Date.now() > deadline){
-        const error = new Error("Scan took too long");
-        error.code = "SCAN_TIMEOUT";
-        throw error;
+        throw Object.assign(new Error("Scan took too long"), { code: "SCAN_TIMEOUT" });
     }
 }
 
@@ -165,6 +165,7 @@ async function scanWallet(address, deadline){
     // Then it asks the node for the newest block, which is where the scan starts.
     const hash = ethers.id("Approval(address,address,uint256)");
     const padTo32 = ethers.zeroPadValue(address, 32);
+    await verifySepolia(rpcProvider);
     const latestBlock = await rpcProvider.getBlockNumber();
 
     // Phase 2: Set the block window
@@ -218,7 +219,6 @@ async function scanWallet(address, deadline){
         const [token, spender] = concat.split("-");
         return { token, spender };
     });
-    const truncated = allPairs.length > MAX_PAIRS;
     const pairs = allPairs.slice(0, MAX_PAIRS);
     const tokens = [...new Set(pairs.map((pair) => pair.token))];
 
@@ -274,9 +274,8 @@ async function scanWallet(address, deadline){
             }
         });
 
-    // truncated: more pairs were found than MAX_PAIRS, so only the first MAX_PAIRS were read.
-    // skipped: pairs whose allowance() read failed (a broken or non-standard token).
-    return { success: true, data: approval, truncated, skipped, pairsFound: allPairs.length };
+    // Successful reads include zero allowances. Only positive amounts appear in data.
+    return scanResult(approval, allPairs.length, pairs.length, skipped);
 }
 
 // Scan route
@@ -296,9 +295,7 @@ app.get("/approvals/:address", scanLimiter, async (req, res) => {
     let timer;
     const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => {
-            const error = new Error("Scan took too long");
-            error.code = "SCAN_TIMEOUT";
-            reject(error);
+            reject(Object.assign(new Error("Scan took too long"), { code: "SCAN_TIMEOUT" }));
         }, SCAN_DEADLINE_MS);
     });
 
@@ -324,10 +321,13 @@ app.get("/approvals/:address", scanLimiter, async (req, res) => {
                 .status(429)
                 .json({success: false, error: "The service is busy, try again in 10 seconds"});
         }
+        if(error.code === "WRONG_CHAIN" || error.code === "TIMEOUT"){
+            return res.status(503).json({success: false, error: "Could not verify Sepolia data. Please try again later."});
+        }
         if(error.code === "SCAN_TIMEOUT"){
             return res
                 .status(503)
-                .json({success: false, error: "This wallet has too many approvals to scan in one go. Try again in a minute."});
+                .json({success: false, error: "The scan timed out. Try again in a minute."});
         }
 
         res.status(500).json({success: false, error: "Something failed on our side"});

@@ -148,7 +148,7 @@ function ApprovalRow({ token, spender, amount, id, onRevoke, isUnlimited, decima
                             onClick={() => onRevoke(id)}
                             aria-label={`${action.label} ${tokenName} approval for spender ${shortSpender}`}
                             title={state === "unconfirmed"
-                                ? "Sent, but not mined within about 3 minutes. Check the transaction before trying again."
+                                ? "Check the pending transaction above before trying again."
                                 : undefined}
                         >
                             {action.spinner && <span className="spinner" aria-hidden="true" />}
