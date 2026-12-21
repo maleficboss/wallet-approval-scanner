@@ -284,7 +284,7 @@ function App(){
                     <section className="hero" id="scan" aria-labelledby="hero-title">
                         <div className="hero-copy">
                             <p className="eyebrow">
-                                <Logo size={18} /> <strong>NAC</strong> Approval scanner
+                                <Logo size={18} /> <strong>NAC</strong> Approval scanner by maleficboss
                             </p>
                             <h1 id="hero-title">Check your approvals</h1>
                             <p className="lede">
