@@ -1,7 +1,7 @@
-# Wallet Approval Scanner
+# NAC
 
-Finds the ERC-20 token approvals an Ethereum wallet has given, flags the unlimited
-ones, and lets the wallet owner revoke them on-chain.
+NAC is a wallet approval scanner. It finds the ERC-20 token approvals an Ethereum wallet
+has given, flags the unlimited ones, and lets the wallet owner revoke them on-chain.
 
 Built with React, Express and ethers.js v6. Runs against **Ethereum Sepolia** (testnet).
 **Live:** [wallet-approval-scanner.onrender.com](https://wallet-approval-scanner.onrender.com). The backend runs on Render's free tier and sleeps after 15 minutes without traffic, so the first scan after a quiet spell can take about a minute.

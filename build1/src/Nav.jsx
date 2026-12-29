@@ -60,7 +60,7 @@ function Nav({ account, connecting, onConnect }){
     return (
         <header className="nav">
             <div className="nav-left">
-                <a className="logo-btn" href="#scan" aria-label="Wallet Approval Scanner, back to top">
+                <a className="logo-btn" href="#scan" aria-label="NAC, back to top">
                     <Logo size={26} />
                 </a>
                 <nav className="tabs" aria-label="Sections">
